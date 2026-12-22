@@ -61,5 +61,5 @@ th, td { border-bottom: 1px solid var(--line); text-align: left; padding: 0.35re
 th { background: var(--surface); }
 td { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 progress { width: 100%; accent-color: var(--accent); }
-#status, #diag-status { min-block-size: 1.5em; margin-bottom: 0; }
-#status[data-error="true"], #diag-status[data-error="true"], #pending-detail { color: var(--alert); }
+#status { min-block-size: 1.5em; margin-bottom: 0; }
+#status[data-error="true"], #pending-detail { color: var(--alert); }

@@ -68,19 +68,6 @@
       </div>
       <button id="csv" type="button" disabled>Ekspor hasil CSV</button>
     </section>
-
-    <section aria-labelledby="diagnostic-title">
-      <h2 id="diagnostic-title">4. Diagnostic Mode (sementara)</h2>
-      <p>Mode ini membaca DOM di isolated world dan MAIN world, membandingkan pembacaan saat tab form aktif atau background, dan merekam perubahan state sebelum, selama, serta sesudah Test Auto-fill saat rekaman aktif. Tidak ada pengisian form, klik Submit, atau perubahan riwayat pengiriman. JSON diagnostik tidak memuat email, data pelanggan, cookie, token, atau kredensial.</p>
-      <div class="group">
-        <button id="diag-start" type="button" disabled>Mulai Rekam Diagnostik</button>
-        <button id="diag-probe" type="button" disabled>Probe Sekarang</button>
-        <button id="diag-compare" type="button" disabled>Bandingkan Aktif vs Background</button>
-        <button id="diag-stop" type="button" disabled>Hentikan Rekam</button>
-        <button id="diag-export" type="button" disabled>Ekspor Diagnostic JSON</button>
-      </div>
-      <p id="diag-status" role="status">Belum ada data diagnostik.</p>
-    </section>
   </main>
   <script type="module" src="panel.mjs"></script>
 </body>

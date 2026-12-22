@@ -4,7 +4,6 @@ import test from "node:test";
 import {
   FORM_ID, exportCsv, normalizeImport, planRows, runBatch, targetView,
 } from "./chrome-extension/batch.mjs";
-import {safeDiagnosticUrl, sanitizeDiagnostic} from "./chrome-extension/diagnostic.mjs";
 
 const form = `https://docs.google.com/forms/d/e/${FORM_ID}`;
 const values = {B: "00001", C: "Unit uji", D: "0003", E: "001234567890123456789", F: "00000"};
@@ -75,27 +74,4 @@ test("MV3 uses only a user-granted tab, scripting, and local storage", async () 
   for (const key of ["host_permissions", "optional_host_permissions", "content_scripts"]) {
     assert.equal(manifest[key], undefined);
   }
-});
-
-test("Diagnostic JSON removes emails, URL queries, cookies, and tokens", () => {
-  assert.equal(
-    safeDiagnosticUrl("https://docs.google.com/forms/d/e/abc/viewform?authuser=1#frag"),
-    "https://docs.google.com/forms/d/e/abc/viewform",
-  );
-  assert.equal(safeDiagnosticUrl("not a url"), null);
-  const clean = sanitizeDiagnostic({
-    checkbox: {id: "email", ariaChecked: "true"},
-    note: "failed for user@example.com at https://example.test/path?token=secret#frag",
-    list: ["other@example.org"],
-    cookie: "session=secret",
-    token: "secret",
-    authorization: "Bearer secret",
-    nested: {sessionId: "secret", count: 1},
-  });
-  assert.deepEqual(clean, {
-    checkbox: {id: "email", ariaChecked: "true"},
-    note: "failed for <email> at https://example.test/path",
-    list: ["<email>"],
-    nested: {count: 1},
-  });
 });

@@ -1,7 +1,6 @@
 import {
   BeforeSubmitError, COLUMNS, FORM_ID, LABELS, digest, exportCsv, normalizeImport, planRows, runBatch, targetView,
 } from "./batch.mjs";
-import {DiagnosticSession} from "./diagnostic.mjs";
 import {operateForm} from "./form.mjs";
 
 const get = (id) => document.getElementById(id);
@@ -19,9 +18,6 @@ let checked = null;
 let busy = false;
 let running = false;
 let stopRequested = false;
-const diagnostic = new DiagnosticSession(tabId);
-let diagnosticStatus = "Belum ada data diagnostik.";
-let diagnosticError = false;
 
 class SubmitDiagnostic extends Error {}
 
@@ -32,13 +28,6 @@ function logSubmit(row, stage, details = {}) {
 function message(text, error = false) {
   get("status").textContent = text;
   get("status").dataset.error = String(error);
-}
-
-function setDiagnosticStatus(text, error = false) {
-  diagnosticStatus = text;
-  diagnosticError = Boolean(error);
-  get("diag-status").textContent = diagnosticStatus;
-  get("diag-status").dataset.error = String(diagnosticError);
 }
 
 function bounds() {
@@ -117,13 +106,6 @@ function render() {
   get("csv").disabled = busy || !totals.length;
   get("resolve-confirmed").disabled = busy || !pending;
   get("resolve-not-sent").disabled = busy || !pending;
-  get("diag-start").disabled = busy || !tabId || diagnostic.recording;
-  get("diag-probe").disabled = busy || !tabId;
-  get("diag-compare").disabled = busy || !tabId;
-  get("diag-stop").disabled = busy || !diagnostic.recording;
-  get("diag-export").disabled = busy || !diagnostic.hasData || diagnostic.recording;
-  get("diag-status").textContent = diagnosticStatus;
-  get("diag-status").dataset.error = String(diagnosticError);
 }
 
 async function refreshHistory() {
@@ -288,43 +270,17 @@ async function testAutofill() {
     invalidateCheck();
     message(`Test Auto-fill baris ${ready[0].row} sedang berjalan tanpa pengiriman.`);
     await rememberPanelTab();
-    const outcome = {ok: false};
-    let diagnosticHooked = false;
-    if (diagnostic.recording) {
-      try {
-        await diagnostic.beforeTestAutofill();
-        diagnosticHooked = true;
-      } catch (error) {
-        setDiagnosticStatus(`Diagnostik gagal sebelum Test Auto-fill: ${error.message}`, true);
-      }
-    }
     try {
       await activateFormTab();
       const result = await inject("test-fill", verified.email, ready[0].values);
       if (!result?.fieldResults) throw new Error(result?.error || "Hasil Test Auto-fill tidak dapat diperiksa.");
       const failures = result.fieldResults.filter(({state}) => state !== "matched");
       const count = result.fieldResults.length;
-      outcome.ok = failures.length === 0;
-      outcome.total = count;
-      outcome.matched = count - failures.length;
-      outcome.failures = failures.map(({field, state}) => `${field} (${state})`);
-      outcome.fields = result.fieldResults.map(({field, state}) => ({field, state}));
       const summary = `${count - failures.length}/${count} field cocok.`;
       const detail = failures.map(({field, state}) => `${field} (${state})`).join(", ");
       message(`Test Auto-fill: ${summary}${detail ? ` Gagal: ${detail}.` : ""} Tidak ada respons dikirim.`,
         Boolean(detail));
-    } catch (error) {
-      outcome.error = error.message;
-      throw error;
     } finally {
-      if (diagnosticHooked) {
-        try {
-          await diagnostic.afterTestAutofill(outcome);
-          setDiagnosticStatus("Test Auto-fill terekam. Klik Hentikan Rekam untuk menyelesaikan.");
-        } catch (error) {
-          setDiagnosticStatus(`Diagnostik gagal setelah Test Auto-fill: ${error.message}`, true);
-        }
-      }
       await restoreTabFocus();
     }
   });
@@ -605,51 +561,6 @@ get("csv").addEventListener("click", () => {
   link.download = "submission_results.csv";
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-});
-async function diagnosticAction(label, operation) {
-  await exclusive(async () => {
-    try {
-      await operation();
-    } catch (error) {
-      setDiagnosticStatus(`${label} gagal: ${error.message}`, true);
-      throw error;
-    }
-  });
-}
-get("diag-start").addEventListener("click", () => void diagnosticAction("Mulai rekam", async () => {
-  await diagnostic.start();
-  setDiagnosticStatus(`Merekam diagnostik pasif (${diagnostic.events.length} event). Jalankan Test Auto-fill, lalu klik Hentikan Rekam.`);
-}));
-get("diag-probe").addEventListener("click", () => void diagnosticAction("Probe", async () => {
-  const event = await diagnostic.probe("manual");
-  const comparison = event.snapshot.checkboxComparison;
-  const isolatedValue = comparison.isolated.first?.ariaChecked ?? "n/a";
-  const mainValue = comparison.main.first?.ariaChecked ?? "n/a";
-  setDiagnosticStatus(`Probe selesai: isolated=${isolatedValue}, MAIN=${mainValue}, ${comparison.agree ? "pembacaan sama" : "pembacaan berbeda"}.`);
-}));
-get("diag-compare").addEventListener("click", () => void diagnosticAction("Perbandingan", async () => {
-  const event = await diagnostic.compareActivity();
-  const result = event.result;
-  const activeValue = result.active.checkboxComparison.isolated.first?.ariaChecked ?? "n/a";
-  const backgroundValue = result.background.checkboxComparison.isolated.first?.ariaChecked ?? "n/a";
-  setDiagnosticStatus(`Perbandingan selesai: aktif=${activeValue}, background=${backgroundValue}, ${result.comparison.agree ? "hasil sama" : "hasil berbeda"}.`);
-}));
-get("diag-stop").addEventListener("click", () => void diagnosticAction("Hentikan rekam", async () => {
-  const event = await diagnostic.stop();
-  const isolatedCount = event.observerLogs?.isolated?.result?.count ?? 0;
-  const mainCount = event.observerLogs?.main?.result?.count ?? 0;
-  setDiagnosticStatus(`Rekaman dihentikan. ${diagnostic.events.length} event dan ${isolatedCount + mainCount} perubahan DOM siap diekspor.`);
-}));
-get("diag-export").addEventListener("click", () => {
-  if (busy || !diagnostic.hasData || diagnostic.recording) return;
-  const url = URL.createObjectURL(new Blob([diagnostic.exportJson()], {type: "application/json;charset=utf-8"}));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = "gform-diagnostic.json";
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  setDiagnosticStatus("Diagnostic JSON diekspor.");
-  render();
 });
 chrome.storage.onChanged.addListener(() => {
   if (!busy) void exclusive(refreshHistory);
