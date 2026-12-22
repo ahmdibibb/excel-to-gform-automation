@@ -1,0 +1,50 @@
+/.venv/
+/.browser-profile/
+__pycache__/
+*.py[cod]
+*.xlsx
+*.xlsm
+*.xlsb
+*.xls
+*.xltx
+*.xltm
+*:Zone.Identifier
+/results.csv*
+/prepared_data.json*
+/submission_results*.csv
+
+# Konfigurasi lokal (berisi URL/ID Google Form)
+chrome-extension/config.local.mjs
+*.local.mjs
+*.local.json
+
+# Credentials dan token
+.env
+.env.*
+credentials*.json
+credential*.json
+client_secret*.json
+service_account*.json
+service-account*.json
+token*.json
+cookies*.json
+*.pem
+*.key
+
+# Log diagnostik
+*.log
+*.har
+gform-diagnostic*.json
+diagnostic*.json
+
+# File sementara
+*.tmp
+*.temp
+*.bak
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+.pytest_cache/
+.mypy_cache/

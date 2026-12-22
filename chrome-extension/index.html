@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Input Rekap Apartemen</title>
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Input Rekap Apartemen</h1>
+      <p id="account">Akun belum diperiksa. Buka panel dari toolbar saat tab Google Form aktif.</p>
+    </header>
+
+    <section aria-labelledby="data-title">
+      <h2 id="data-title">1. Pilih data</h2>
+      <label for="file">File prepared_data.json</label>
+      <input id="file" type="file" accept=".json,application/json">
+      <p id="source">Belum ada file yang dipilih.</p>
+      <div class="group">
+        <label>Baris awal <input id="start-row" type="number" step="1" min="1" disabled></label>
+        <label>Baris akhir <input id="end-row" type="number" step="1" min="1" disabled></label>
+      </div>
+      <p id="summary">Pilih file untuk melihat data yang siap dikirim.</p>
+      <div class="table-wrap" id="preview" tabindex="0" role="region" aria-label="Preview data" hidden>
+        <table>
+          <caption>Preview hingga 5 baris siap dalam rentang</caption>
+          <thead><tr>
+            <th scope="col">Baris</th><th scope="col">ID induk</th><th scope="col">Nama unit</th>
+            <th scope="col">Order / Case ID</th><th scope="col">Person ID</th><th scope="col">ID unit</th>
+          </tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section aria-labelledby="run-title">
+      <h2 id="run-title">2. Periksa dan jalankan</h2>
+      <p>Dry Run memeriksa tab, akun, dan pertanyaan tanpa mengisi atau mengirim form.</p>
+      <p>Test Auto-fill mengisi satu baris tanpa mengirim. Pilih satu baris, jalankan Dry Run, lalu periksa hasil pada tab form. Muat ulang tab form setelah selesai.</p>
+      <label class="checkbox">
+        <input id="permission" type="checkbox">
+        Saya memiliki izin pemilik form untuk pengiriman ini.
+      </label>
+      <div class="group">
+        <button id="dry" type="button" disabled>Dry Run</button>
+        <button id="test-fill" type="button" disabled>Test Auto-fill</button>
+        <button id="start" class="primary" type="button" aria-describedby="start-reason" disabled>Start</button>
+        <button id="stop" type="button" disabled>Stop</button>
+        <button id="resume" class="primary" type="button" disabled>Resume</button>
+      </div>
+      <p id="start-reason" role="status">Memuat catatan lokal…</p>
+      <label for="progress">Progres sesi ini</label>
+      <progress id="progress" value="0" max="1"></progress>
+      <p id="status" role="status">Memuat catatan lokal…</p>
+    </section>
+
+    <section aria-labelledby="report-title">
+      <h2 id="report-title">3. Hasil pengiriman</h2>
+      <p id="history">Belum ada pengiriman yang tercatat.</p>
+      <div id="pending" hidden>
+        <p id="pending-detail"></p>
+        <div class="group">
+          <button id="resolve-confirmed" type="button">Tandai terkirim</button>
+          <button id="resolve-not-sent" type="button">Tandai belum terkirim</button>
+        </div>
+      </div>
+      <button id="csv" type="button" disabled>Ekspor hasil CSV</button>
+    </section>
+
+    <section aria-labelledby="diagnostic-title">
+      <h2 id="diagnostic-title">4. Diagnostic Mode (sementara)</h2>
+      <p>Mode ini membaca DOM di isolated world dan MAIN world, membandingkan pembacaan saat tab form aktif atau background, dan merekam perubahan state sebelum, selama, serta sesudah Test Auto-fill saat rekaman aktif. Tidak ada pengisian form, klik Submit, atau perubahan riwayat pengiriman. JSON diagnostik tidak memuat email, data pelanggan, cookie, token, atau kredensial.</p>
+      <div class="group">
+        <button id="diag-start" type="button" disabled>Mulai Rekam Diagnostik</button>
+        <button id="diag-probe" type="button" disabled>Probe Sekarang</button>
+        <button id="diag-compare" type="button" disabled>Bandingkan Aktif vs Background</button>
+        <button id="diag-stop" type="button" disabled>Hentikan Rekam</button>
+        <button id="diag-export" type="button" disabled>Ekspor Diagnostic JSON</button>
+      </div>
+      <p id="diag-status" role="status">Belum ada data diagnostik.</p>
+    </section>
+  </main>
+  <script type="module" src="panel.mjs"></script>
+</body>
+</html>
