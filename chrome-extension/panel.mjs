@@ -180,6 +180,56 @@ async function inject(mode, account = null, values = null, documentId = null) {
   }
 }
 
+const activationTimeoutMs = 1500;
+let panelTabId = null;
+let panelWindowId = null;
+
+async function rememberPanelTab() {
+  if (panelTabId) return {id: panelTabId, windowId: panelWindowId};
+  const tab = await chrome.tabs.getCurrent().catch(() => null);
+  if (!tab?.id) return null;
+  panelTabId = tab.id;
+  panelWindowId = tab.windowId ?? null;
+  return {id: panelTabId, windowId: panelWindowId};
+}
+
+async function waitForActive(id, active, timeout = activationTimeoutMs) {
+  const deadline = performance.now() + timeout;
+  for (;;) {
+    const tab = await chrome.tabs.get(id).catch(() => null);
+    if (!tab) return false;
+    if (Boolean(tab.active) === active) return true;
+    if (performance.now() >= deadline) return false;
+    await delay(25);
+  }
+}
+
+// Google Forms commits option state in requestAnimationFrame, which Chrome pauses
+// while the form tab is hidden. The form tab must be active while filling.
+async function activateFormTab() {
+  if (!tabId) throw new Error("Panel tidak memiliki tabId.");
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab) throw new Error("Tab Google Form sudah ditutup.");
+  await rememberPanelTab();
+  if (tab.active) return true;
+  await chrome.windows.update(tab.windowId, {focused: true}).catch(() => {});
+  await chrome.tabs.update(tabId, {active: true});
+  if (!await waitForActive(tabId, true)) {
+    throw new Error("Tab Google Form tidak dapat diaktifkan. Pastikan tab tersebut masih terbuka.");
+  }
+  return true;
+}
+
+async function restoreTabFocus() {
+  const panel = await rememberPanelTab();
+  if (!panel) return false;
+  const tab = await chrome.tabs.get(panel.id).catch(() => null);
+  if (!tab) return false;
+  await chrome.windows.update(tab.windowId, {focused: true}).catch(() => {});
+  await chrome.tabs.update(panel.id, {active: true}).catch(() => {});
+  return waitForActive(panel.id, true).catch(() => false);
+}
+
 async function inspectTab() {
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!targetView(tab?.url)) {
@@ -237,6 +287,7 @@ async function testAutofill() {
     }
     invalidateCheck();
     message(`Test Auto-fill baris ${ready[0].row} sedang berjalan tanpa pengiriman.`);
+    await rememberPanelTab();
     const outcome = {ok: false};
     let diagnosticHooked = false;
     if (diagnostic.recording) {
@@ -248,6 +299,7 @@ async function testAutofill() {
       }
     }
     try {
+      await activateFormTab();
       const result = await inject("test-fill", verified.email, ready[0].values);
       if (!result?.fieldResults) throw new Error(result?.error || "Hasil Test Auto-fill tidak dapat diperiksa.");
       const failures = result.fieldResults.filter(({state}) => state !== "matched");
@@ -273,6 +325,7 @@ async function testAutofill() {
           setDiagnosticStatus(`Diagnostik gagal setelah Test Auto-fill: ${error.message}`, true);
         }
       }
+      await restoreTabFocus();
     }
   });
 }
@@ -348,6 +401,11 @@ async function waitForForm(verified, {row, receipt} = {}) {
 async function submitAndVerify(row, email, documentId) {
   let submitted;
   logSubmit(row.row, "submit-start");
+  try {
+    await activateFormTab();
+  } catch (error) {
+    throw new BeforeSubmitError(`Tab Google Form tidak dapat diaktifkan. ${error.message}`);
+  }
   try {
     submitted = await inject("submit", email, row.values, documentId);
   } catch {
@@ -443,30 +501,36 @@ async function begin(resume) {
     render();
     let receipt = null;
     let documentId;
-    const count = await runBatch(ready, {
-      stopped: () => stopRequested,
-      prepare: async (row) => {
-        message(`Memeriksa baris ${row.row}…`);
-        logSubmit(row.row, "next-row-start");
-        try {
-          documentId = await waitForForm(verified, {row: row.row, receipt});
-        } catch (error) {
-          invalidateCheck();
-          throw error;
-        }
-      },
-      record: async (row, status) => {
-        await saveResult(row, status);
-        if (status === "confirmed") {
-          get("progress").value++;
-          render();
-        }
-      },
-      submit: async (row) => {
-        message(`Menunggu konfirmasi Google untuk baris ${row.row}…`);
-        receipt = await submitAndVerify(row, verified.email, documentId);
-      },
-    });
+    let count;
+    try {
+      count = await runBatch(ready, {
+        stopped: () => stopRequested,
+        prepare: async (row) => {
+          message(`Memeriksa baris ${row.row}…`);
+          logSubmit(row.row, "next-row-start");
+          if (!stopRequested) await activateFormTab();
+          try {
+            documentId = await waitForForm(verified, {row: row.row, receipt});
+          } catch (error) {
+            invalidateCheck();
+            throw error;
+          }
+        },
+        record: async (row, status) => {
+          await saveResult(row, status);
+          if (status === "confirmed") {
+            get("progress").value++;
+            render();
+          }
+        },
+        submit: async (row) => {
+          message(`Menunggu konfirmasi Google untuk baris ${row.row}…`);
+          receipt = await submitAndVerify(row, verified.email, documentId);
+        },
+      });
+    } finally {
+      await restoreTabFocus();
+    }
     if (count === ready.length) {
       await chrome.storage.local.remove(jobKey);
       pausedJobs.delete(verified.signature);

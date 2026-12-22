@@ -42,7 +42,7 @@ def audit_entries(logs, stage):
 
 def form_markup(*, delayed_choices=False, hydrate=False, email_selected=False,
                 email_label=False, email_lost_clicks=0, email_replace_on_click=False,
-                email_keyboard=False):
+                email_keyboard=False, visibility_raf=False):
     delay = 200 if delayed_choices else 0
     disabled = "true" if hydrate else "false"
     checked = "true" if email_selected else "false"
@@ -78,6 +78,18 @@ def form_markup(*, delayed_choices=False, hydrate=False, email_selected=False,
         const toggle = (node) => node.setAttribute(
           'aria-checked', String(node.getAttribute('aria-checked') !== 'true'),
         );
+        const simulatedVisibility = () =>
+          globalThis.__gformSimulatedVisibility ?? document.visibilityState;
+        const toggleAfterVisibility = (node) => {{
+          const commit = () => {{
+            if (simulatedVisibility() !== 'visible') {{
+              requestAnimationFrame(commit);
+              return;
+            }}
+            toggle(node);
+          }};
+          requestAnimationFrame(commit);
+        }};
         let lostClicks = {email_lost_clicks};
         let replacedEmail = false;
         if ({str(email_label).lower()}) {{
@@ -107,6 +119,8 @@ def form_markup(*, delayed_choices=False, hydrate=False, email_selected=False,
           if ({delay}) {{
             control.replaceWith(control.cloneNode(true));
             setTimeout(() => toggle(document.getElementById(id)), {delay});
+          }} else if ({str(visibility_raf).lower()}) {{
+            toggleAfterVisibility(control);
           }} else {{
             toggle(control);
           }}
@@ -195,6 +209,7 @@ class ExtensionBrowserTest(unittest.TestCase):
             """async (url) => (await chrome.tabs.query({url})).find(tab => tab.url === url).id""",
             FORM_URL,
         )
+        self.form_tab_id = tab
         self.panel = self.context.new_page()
         self.addCleanup(self.panel.close)
         self.panel.goto(f"{self.origin}/index.html?tab={tab}")
@@ -998,6 +1013,121 @@ class ExtensionBrowserTest(unittest.TestCase):
         expect(self.panel.locator("#diag-status")).to_have_text("Belum ada data diagnostik.")
         expect(self.panel.locator("#diag-export")).to_be_disabled()
         self.assertEqual(self.worker.evaluate("() => chrome.storage.local.get(null)"), {})
+        self.assertFalse(any(method == "POST" for method, _ in self.requests))
+
+    def install_visibility_simulation(self):
+        self.worker.evaluate("""() => {
+            if (globalThis.__gformVisibilitySim) return;
+            globalThis.__gformVisibilitySim = true;
+            chrome.tabs.onActivated.addListener(async ({tabId}) => {
+                const tabs = await chrome.tabs.query({});
+                await Promise.all(tabs.map((tab) => chrome.scripting.executeScript({
+                    target: {tabId: tab.id},
+                    world: 'MAIN',
+                    func: (visible) => {
+                        globalThis.__gformSimulatedVisibility = visible ? 'visible' : 'hidden';
+                    },
+                    args: [tab.id === tabId],
+                }).catch(() => null)));
+            });
+        }""")
+
+    def set_simulated_visibility(self, tab_id, visible):
+        self.worker.evaluate(
+            """async ([tabId, visible]) => {
+                await chrome.scripting.executeScript({
+                    target: {tabId},
+                    world: 'MAIN',
+                    func: (value) => { globalThis.__gformSimulatedVisibility = value; },
+                    args: [visible ? 'visible' : 'hidden'],
+                });
+            }""",
+            [tab_id, visible],
+        )
+
+    def focus_state(self):
+        panel_id = self.panel.evaluate("async () => (await chrome.tabs.getCurrent()).id")
+        form_id = self.form_tab_id
+        state = self.worker.evaluate(
+            """async ([panelId, formId]) => {
+                const [panel, form] = await Promise.all([
+                    chrome.tabs.get(panelId), chrome.tabs.get(formId),
+                ]);
+                return {panel: panel.active, form: form.active};
+            }""",
+            [panel_id, form_id],
+        )
+        return panel_id, form_id, state
+
+    def wait_for_focus(self, panel_active=True, timeout=3):
+        deadline = time.monotonic() + timeout
+        state = None
+        while time.monotonic() < deadline:
+            _, _, state = self.focus_state()
+            if state["panel"] == panel_active and state["form"] == (not panel_active):
+                return state
+            time.sleep(0.05)
+        self.fail(f"Fokus tab tidak sesuai: {state}")
+
+    def test_test_autofill_activates_form_tab_for_visibility_deferred_options(self):
+        self.page.route(FORM_URL, lambda route: route.fulfill(
+            status=200, content_type="text/html", body=form_markup(visibility_raf=True)))
+        self.page.reload()
+        self.install_visibility_simulation()
+        self.set_simulated_visibility(self.form_tab_id, False)
+        logs = []
+        self.page.on("console", lambda event: logs.append(event.text))
+        self.panel.bring_to_front()
+        self.wait_for_focus(True)
+        self.panel.get_by_role("button", name="Dry Run").click()
+        expect(self.panel.locator("#status")).to_contain_text("Dry Run selesai")
+        self.panel.get_by_role("button", name="Test Auto-fill", exact=True).click(timeout=3000)
+        expect(self.panel.locator("#status")).to_contain_text("9/9 field cocok", timeout=12000)
+        final = self.wait_for_focus(True)
+        self.assertTrue(final["panel"])
+        self.assertFalse(final["form"])
+        results = [
+            entry for entry in audit_entries(logs, "field-result")
+            if entry["field"] in ("email Google", "pilihan Tidak")
+        ]
+        self.assertEqual(
+            sorted((entry["field"], entry["attempt"], entry["after"]) for entry in results),
+            [("email Google", 1, "matched"), ("pilihan Tidak", 1, "matched")],
+        )
+        self.assertFalse(any(entry["attempt"] in (2, 3) for entry in results))
+        self.assertEqual(self.worker.evaluate("() => chrome.storage.local.get(null)"), {})
+        self.assertFalse(any(method == "POST" for method, _ in self.requests))
+        self.assertFalse(self.page.evaluate("() => document.body.dataset.clicked === 'true'"))
+
+    def test_start_activates_form_tab_and_restores_panel_focus(self):
+        self.page.route(FORM_URL, lambda route: route.fulfill(
+            status=200, content_type="text/html",
+            body=form_markup(visibility_raf=True).replace(
+                "document.body.dataset.accept === 'navigation'", "true",
+            )))
+        self.page.reload()
+        self.install_visibility_simulation()
+        self.set_simulated_visibility(self.form_tab_id, False)
+        logs = []
+        self.page.on("console", lambda event: logs.append(event.text))
+        self.panel.bring_to_front()
+        self.wait_for_focus(True)
+        self.start_approved_fixture()
+        expect(self.panel.locator("#status")).to_have_text(
+            "1 respons terkonfirmasi.", timeout=15000)
+        final = self.wait_for_focus(True)
+        self.assertTrue(final["panel"])
+        self.assertFalse(final["form"])
+        storage = self.worker.evaluate("() => chrome.storage.local.get(null)")
+        self.assertEqual(
+            sorted((entry["row"], entry["status"]) for key, entry in storage.items()
+                   if key.startswith("result:")),
+            [(2, "confirmed")],
+        )
+        self.assertTrue(any(
+            "[gform-submit] before-click" in line and '"emailChecked":true' in line
+            and '"noChecked":true' in line for line in logs
+        ))
         self.assertFalse(any(method == "POST" for method, _ in self.requests))
 
     def test_diagnostic_records_failing_test_autofill_state_in_both_worlds(self):
