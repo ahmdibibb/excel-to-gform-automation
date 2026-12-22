@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Input Rekap Apartemen</title>
+  <title>Excel to Google Form Automation</title>
   <link rel="stylesheet" href="panel.css">
 </head>
 <body>
   <main>
     <header>
-      <h1>Input Rekap Apartemen</h1>
+      <h1>Excel to Google Form Automation</h1>
       <p id="account">Akun belum diperiksa. Buka panel dari toolbar saat tab Google Form aktif.</p>
     </header>
 
@@ -26,10 +26,7 @@
       <div class="table-wrap" id="preview" tabindex="0" role="region" aria-label="Preview data" hidden>
         <table>
           <caption>Preview hingga 5 baris siap dalam rentang</caption>
-          <thead><tr>
-            <th scope="col">Baris</th><th scope="col">ID induk</th><th scope="col">Nama unit</th>
-            <th scope="col">Order / Case ID</th><th scope="col">Person ID</th><th scope="col">ID unit</th>
-          </tr></thead>
+          <thead><tr id="preview-head"></tr></thead>
           <tbody id="rows"></tbody>
         </table>
       </div>

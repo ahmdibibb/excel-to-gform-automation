@@ -1,80 +1,131 @@
-# Input rekap apartemen dari Excel
+# Excel to Google Form Automation
 
-Python menyiapkan data di WSL. Extension Manifest V3 di Google Chrome Windows memeriksa akun dan form, menampilkan preview, serta mengirim data hanya setelah konfirmasi operator. `setup_login.py` adalah skrip lama dan tidak diperlukan untuk alur ini.
+Python menyiapkan data dari workbook Excel menjadi JSON lokal berdasarkan skema. Extension Manifest V3 di Google Chrome memeriksa akun dan struktur Google Form, menampilkan preview, lalu mengisi dan mengirim hanya setelah konfirmasi operator. Alur ini generik: dataset Excel, pertanyaan form, tipe kontrol, dan aturan field diatur melalui file skema.
 
-## 1. Siapkan data di WSL
+## Quick Start
 
-Gunakan `.venv` yang sudah ada. Excel dibuka hanya untuk dibaca.
+### 1. Siapkan Python
 
 ```bash
-cd ~/gform-automation
-.venv/bin/python main.py "data buat ibib.xlsx" --list-sheets
-.venv/bin/python main.py "data buat ibib.xlsx" --sheet Sheet1 --header-row 1 --rows 2:11 --export-json
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
 ```
 
-`--rows` mencakup kedua batas. `--header-row` memakai baris 1 secara default. Untuk memvalidasi tanpa membuat JSON, hilangkan `--export-json`. Ganti nama file, sheet, dan rentang jika workbook berubah.
+Untuk menjalankan tes browser, pasang dependensi pengembangan:
 
-| Kolom pada file saat ini | Header saat ini | Pertanyaan Google Form |
-|---|---|---|
-| B | Norek / Nomen Meter Induk | NOREK / NOMEN Induk Apartemen |
-| C | Nama Calon Pelanggan | Nama Unit Apartemen yang Di-input |
-| D | ORDER 1 | ORDER 1 / CASE ID |
-| E | PERSON ID | PERSON ID |
-| F | NOREK | NOMEN / NOREK Unit Apartemen |
+```bash
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python -m playwright install chromium
+```
 
-Python mencari header berdasarkan namanya, tidak berdasarkan posisi kolom. Kapitalisasi dan tanda baca umum diabaikan. Header yang hilang atau cocok di lebih dari satu kolom membuat proses berhenti. Jika kolom bergeser, kunci B–F di JSON tetap menunjukkan lima field di atas.
+### 2. Buat skema form
 
-- Simpan ID panjang dan ID berawalan nol sebagai teks. ID numerik dengan format `General` atau deretan nol seperti `000000` diterima jika berupa bilangan bulat nonnegatif dengan maksimal 15 digit angka tersimpan. Digit yang sudah dibulatkan atau hilang di Excel tidak bisa dipulihkan.
-- Kelima field wajib terisi. Gunakan `0` secara eksplisit jika PERSON ID atau NOREK unit belum tersedia. Formula, error Excel, format angka yang tidak didukung, dan notasi ilmiah untuk ID ditolak.
-- `results.csv` adalah laporan validasi (`ready`, `duplicate`, `invalid`, `blank`). `prepared_data.json` berisi nilai asli dari baris siap saja. Jika ada baris tidak valid, ekspor gagal dan JSON sebelumnya tetap ada. Impor hanya JSON yang baru berhasil diekspor untuk rentang yang dipilih.
+Salin contoh skema lalu sesuaikan dengan Excel dan Google Form Anda:
 
-## 2. Pasang extension di Chrome Windows
+```bash
+cp form_schema.example.json form_schema.local.json
+```
 
-1. Buka Windows File Explorer dan tempel path ini di bilah alamat:
-   ```text
-   \\wsl.localhost\Ubuntu-22.04\home\ahmad\gform-automation\chrome-extension
-   ```
-   Dari terminal WSL di folder proyek, `explorer.exe .` juga membuka folder induknya. Jika pemilih folder Chrome tidak dapat membuka path WSL, salin folder `chrome-extension` ke folder lokal Windows dan gunakan salinan itu.
-2. Buka `chrome://extensions`, aktifkan **Developer mode**, lalu klik **Load unpacked**. Pilih folder `chrome-extension` yang langsung berisi `manifest.json`.
-3. Buka `FORM_URL` dari `chrome-extension/config.local.mjs` di Chrome. Jika file lokal tersebut belum ada, salin `chrome-extension/config.example.mjs` menjadi `chrome-extension/config.local.mjs`, lalu isi `FORM_ID` dan `FORM_URL` dengan form target. Login atau ganti akun lewat antarmuka Google, lalu pastikan akun yang benar muncul di form.
-4. Saat tab form aktif, klik ikon extension di toolbar untuk membuka panel. Impor `prepared_data.json` dari folder induk proyek. Jika Anda mengganti akun, kembali ke tab form dan buka panel lagi untuk memeriksa izin tab dan akun.
+File skema memiliki struktur:
 
-Extension meminta `activeTab`, `scripting`, dan `storage`. Akses tab diberikan oleh tindakan klik pada toolbar. Extension membaca alamat email yang ditampilkan di form; extension tidak membaca password, cookie, atau token autentikasi. File impor dan preview berada di memori panel. Catatan hasil dan penanda duplikat tersimpan di `chrome.storage.local`, tidak disinkronkan ke layanan lain. Simpan JSON lokal karena file itu berisi ID utuh.
+- `version`: harus `1`.
+- `name`: nama template (opsional).
+- `collect_email`: boolean, default `true`. Jika `true`, extension wajib memeriksa dan mencentang checkbox rekam email. Jika `false`, checkbox tersebut dilewati dan akun tidak wajib dikumpulkan.
+- `require_exact_question_count`: boolean, default `true`. Jika `true`, jumlah pertanyaan di Google Form harus sama dengan `fields.length`.
+- `fields`: daftar field, masing-masing berisi:
+  - `key`: identifier unik untuk nilai di JSON.
+  - `label`: label singkat untuk preview dan log.
+  - `question`: judul pertanyaan persis di Google Form.
+  - `question_aliases`: variasi judul pertanyaan (opsional).
+  - `headers`: alias header Excel (opsional bila `fixed_value` diisi).
+  - `control`: `text`, `textarea`, `radio`, atau `checkbox`.
+  - `value_type`: `text` (default) atau `identifier`.
+  - `required`: boolean, default `true`; jika `false`, nilai kosong `""` diperbolehkan.
+  - `fixed_value`: nilai tetap (opsional); field tidak dibaca dari Excel.
 
-## 3. Dry Run, pengiriman, dan Resume
+`form_schema.local.json` dan file `*.local.*` lain diabaikan Git.
 
-1. Pilih rentang di panel. **Dry Run** memeriksa URL, akun, dan locator tanpa mengisi kolom, mencentang pilihan di form, atau mengirim respons.
-2. Setelah pengguna menyetujui pengiriman dan izin pemilik form dipastikan, coba satu baris terlebih dahulu. Pilih baris awal dan akhir yang sama, jalankan Dry Run lagi, centang izin, lalu klik **Start** dan ketik konfirmasi yang menampilkan akun serta jumlah respons. Untuk pengiriman bulk, pilih rentang baru dan lakukan konfirmasi terpisah.
-3. Extension mengisi lima jawaban, memilih **Tidak**, mengosongkan kedua keterangan error, dan memakai email akun Google yang aktif di form. Sebelum mengisi atau mengirim, extension mengaktifkan tab form agar Google Forms langsung memproses perubahan DOM yang ditunda `requestAnimationFrame` selama tab background, lalu mengembalikan fokus ke tab panel setelah selesai, dijeda, atau gagal. **Stop** menghentikan batch sebelum baris berikutnya dan tetap memeriksa hasil respons yang sedang dikirim.
-4. Untuk **Resume**, buka lagi tab form, pakai akun yang sama, impor ulang JSON yang sama jika panel ditutup, dan pilih rentang yang sama. Jalankan Dry Run dan konfirmasi lagi. Respons dengan kombinasi lima nilai identik yang sudah terkonfirmasi dilewati dalam profil Chrome yang sama.
-5. Jika Google meminta verifikasi, mencabut akses, atau tidak menampilkan halaman penerimaan yang dikenali, batch berhenti. Status `pending` memblokir kombinasi lima nilai yang sama, meskipun nomor barisnya berbeda. Untuk memproses data lain, pilih rentang baru, jalankan Dry Run, dan konfirmasi lagi. Hanya satu batch dapat berjalan pada satu waktu di profil Chrome yang sama. Periksa bukti penerimaan atau catatan pemilik form sebelum memilih **Tandai terkirim** atau **Tandai belum terkirim**.
+### 3. Buat konfigurasi form lokal
 
-**Ekspor hasil CSV** mengunduh `submission_results.csv` dengan nomor baris, sheet, waktu, status, dan sidik data, tanpa isi ID. Catatan duplikat berlaku untuk respons yang dicatat extension ini. Penghapusan penyimpanan, pemindahan ke profil Chrome lain, atau pemasangan sebagai extension dengan ID baru tidak membawa catatan lama.
+```bash
+cp chrome-extension/config.example.mjs chrome-extension/config.local.mjs
+```
 
-Untuk investigasi, cari `[gform-submit]` di Console DevTools pada tab form dan panel extension. Aktifkan **Preserve log** pada tab form jika perlu mengikuti navigasi. Log membedakan validasi yang berhenti sebelum klik, klik yang teramati, perpindahan halaman, dan konfirmasi penerimaan. Log tidak berisi alamat email, ID, atau isi jawaban. Klik yang teramati belum membuktikan respons diterima. Untuk percobaan lama berstatus `pending`, gunakan catatan respons pemilik form untuk memastikan hasil sebelum mencoba lagi.
+Isi `FORM_ID` dan `FORM_URL` dengan ID dan URL Google Form target. File ini juga diabaikan Git.
 
-`field-check` di tab form menunjukkan field, nomor upaya, jenis interaksi, `elapsedMs`, `interactions`, `reverted`, dan hasil pembacaan sebelum serta sesudah pengisian. Untuk checkbox dan radio, log juga menunjukkan `ariaCheckedBefore`, `ariaCheckedAfter`, dan `transitions` (waktu, state, `ariaChecked`, `sameControl`, `replaced`). Setiap upaya memakai polling terbatas 3 detik sebelum dinyatakan gagal; tidak ada atribut `aria-checked` yang diubah paksa. Extension memeriksa ulang semua field dan mencoba memperbaiki field yang belum sesuai: klik kontrol, aktivasi label terkait, lalu tombol Spasi sebagai jalur keyboard, masing-masing terverifikasi. Field yang sudah terpilih tidak diklik lagi. `field-validation-failed` menunjukkan field yang masih bermasalah; dalam kondisi itu, Submit tidak diklik.
+### 4. Validasi Excel dan ekspor JSON
 
-Untuk mendiagnosis satu baris pada form asli tanpa mengirim, pilih nomor yang sama di **Baris awal** dan **Baris akhir**, jalankan **Dry Run**, lalu klik **Test Auto-fill**. Tab form diaktifkan sementara selama pengisian dan fokus dikembalikan ke panel sesudahnya. Panel menampilkan hasil verifikasi. Di Console DevTools **tab form**, filter `[gform-autofill]`: `form-settled` mencatat jeda DOM tenang sebelum pengisian, `option-click` mencatat tiap event klik yang teramati (`target`, `detail`, `forwarded`) untuk satu aktivasi, `option-transition` mencatat perubahan state/waktu/`ariaChecked`/`sameControl`/`replaced` selama polling, `field-result` merangkum satu field (termasuk `elapsedMs` dan `interactions`), dan `final` mencatat hasil tiap field tanpa nilai jawaban. Mode ini tidak menjalankan Submit atau menulis riwayat pengiriman. Google dapat menyimpan isian sebagai draf, jadi gunakan hanya data yang memang boleh dipakai pada form tersebut. Muat ulang tab form sebelum menjalankan Dry Run lagi; mode pengujian memblokir interaksi Submit pada dokumen yang dipakai untuk tes.
+```bash
+.venv/bin/python main.py data.xlsx --list-sheets
+.venv/bin/python main.py data.xlsx --schema form_schema.local.json \
+  --sheet Sheet1 --header-row 1 --rows 2:100 --export-json
+```
 
-Status `failed_before_submit` berarti extension dapat memastikan tombol Submit belum dipanggil. Setelah penyebabnya diperbaiki, jalankan Dry Run dan gunakan **Resume** untuk memproses ulang rentang yang dijeda. Jika klik mungkin sudah terjadi dan penerimaan belum terkonfirmasi, status tetap `pending` dan extension tidak mencoba ulang. Pembaruan extension tidak mereklasifikasi catatan `pending` dari versi sebelumnya.
+`--schema` memakai `form_schema.local.json` secara default. Jika file skema tidak ditemukan atau tidak valid, perintah berhenti dan menampilkan arahan untuk menyalin `form_schema.example.json`. `--rows` mencakup kedua batas dan `--header-row` default `1`. Hilangkan `--export-json` untuk validasi saja.
 
-Saat berpindah ke respons berikutnya, extension menunggu navigasi dan memeriksa akun serta kontrol pada dokumen baru hingga batas 12 detik. Setelah **Reload** extension di Chrome Windows, buka lagi panel dari tab form, impor JSON, dan ulangi Dry Run pada rentang yang sama. Baris terkonfirmasi akan dilewati. Jika pengiriman sudah disetujui, gunakan **Resume** dan pantau `[gform-submit]` di Console panel: `next-row-start`, `navigation-start`, `navigation-complete`, `content-script-ready`, `account-check`, `form-controls-check`, lalu `form-ready` atau `readiness-timeout`.
+Python mencocokkan header Excel berdasarkan nama, bukan posisi kolom. Kapitalisasi dan tanda baca umum dinormalisasi. Header dicocokkan terhadap `headers`, `label`, dan `question` setiap field yang tidak memiliki `fixed_value`. Header yang hilang atau ambigu menghentikan proses. Field dengan `fixed_value` tidak memerlukan header Excel.
 
-Extension mengikuti tautan **Submit another response** dari halaman konfirmasi pada tab yang sama. Jika tautan yang valid tidak tersedia, buka respons baru secara manual. Jika Google meminta login lagi, batch berhenti. Selesaikan login sendiri di Google dengan akun yang sama, kembali ke form, lalu buka kembali panel dari toolbar jika izin tab sebelumnya hilang. Impor kembali JSON yang sama bila perlu, pilih rentang yang sama, lalu jalankan **Dry Run → Resume** dan konfirmasi lagi. Resume memerlukan akun awal dan melewati baris yang sudah terkonfirmasi.
+Aturan nilai:
 
-## 4. Pengujian lokal
+- `value_type: "identifier"`: nilai teks tidak boleh memakai notasi ilmiah. Nilai numerik Excel diterima hanya jika bilangan bulat nonnegatif maksimal 15 digit dengan format `General` atau format nol seperti `000000`.
+- `value_type: "text"`: nilai harus berupa teks, bukan angka, formula, atau error Excel.
+- `required: false`: sel kosong menjadi string kosong.
+- Formula, error Excel, karakter kontrol, dan format angka yang tidak didukung ditolak.
+
+Keluaran:
+
+- `results.csv`: laporan validasi berisi status `ready`, `duplicate`, `invalid`, atau `blank`.
+- `prepared_data.json`: hanya baris siap, dengan `version: 3`, `sheet`, `range`, `schema` (metadata bersih untuk extension), dan `rows` berisi `row` serta `values` per `key`. Jika ada baris tidak valid, ekspor dibatalkan dan file JSON sebelumnya tidak berubah.
+
+### 5. Pasang extension di Chrome
+
+1. Buka `chrome://extensions`, aktifkan **Developer mode**, lalu klik **Load unpacked** dan pilih folder `chrome-extension` yang berisi `manifest.json`.
+2. Jika Chrome di Windows tidak dapat membuka folder proyek di WSL, salin folder `chrome-extension` ke folder lokal Windows lalu pilih salinan tersebut. Dari terminal WSL di folder proyek, `explorer.exe .` dapat membuka folder induk.
+3. Buka `FORM_URL` di Chrome, login dengan akun yang sesuai, lalu pastikan akun yang benar tampil di form.
+4. Saat tab form aktif, klik ikon extension di toolbar. Panel terbuka dan siap menerima `prepared_data.json`.
+
+Extension hanya meminta izin `activeTab`, `scripting`, dan `storage`. Akses tab diberikan oleh klik toolbar. Extension tidak membaca password, cookie, atau token autentikasi. File impor dan preview berada di memori panel; catatan hasil dan penanda duplikat tersimpan di `chrome.storage.local` dan tidak disinkronkan. Simpan JSON lokal karena berisi nilai ID utuh.
+
+## Dry Run, Test Auto-fill, Start, dan Resume
+
+1. Impor `prepared_data.json`, pilih rentang baris, lalu klik **Dry Run**. Dry Run memeriksa URL form, akun (jika diwajibkan), pertanyaan, dan kontrol sesuai skema tanpa mengisi atau mengirim.
+2. Untuk mencoba satu baris tanpa mengirim, pilih baris awal dan akhir yang sama, jalankan **Dry Run**, lalu klik **Test Auto-fill**. Tab form diaktifkan sementara selama pengisian agar perubahan opsi yang ditunda `requestAnimationFrame` langsung diproses Google Forms, lalu fokus dikembalikan ke panel. Muat ulang tab form sebelum menjalankan Dry Run lagi.
+3. Untuk pengiriman, pastikan izin pemilik form, centang konfirmasi, klik **Start**, lalu ketik `KIRIM N` sesuai jumlah respons. Untuk percobaan pertama, gunakan satu baris.
+4. **Stop** menghentikan batch sebelum baris berikutnya dan tetap memeriksa respons yang sedang dikirim.
+5. Untuk **Resume**, buka lagi tab form dengan akun yang sama, impor ulang JSON yang sama bila panel ditutup, pilih rentang yang sama, jalankan **Dry Run**, lalu konfirmasi lagi. Baris dengan kombinasi nilai yang sudah terkonfirmasi dilewati dalam profil Chrome yang sama.
+6. **Ekspor hasil CSV** mengunduh `submission_results.csv` berisi nomor baris, sheet, waktu, status, dan sidik data tanpa nilai jawaban.
+
+Extension mengisi semua field sesuai skema:
+
+- `text` dan `textarea` diisi nilainya; textarea opsional kosong dipastikan tidak berstatus wajib.
+- `radio` dan `checkbox` dicari berdasarkan label atau teks opsi yang cocok dengan nilai target.
+- Checkbox rekam email hanya diperiksa jika `collect_email` bernilai `true`.
+- Jumlah pertanyaan diperiksa hanya jika `require_exact_question_count` bernilai `true`.
+
+Reliabilitas yang dipertahankan:
+
+- Tidak ada pemaksaan atribut `aria-checked` dan tidak ada blind retry.
+- Setiap interaksi diverifikasi dengan polling terbatas 3 detik. Untuk opsi radio/checkbox ada jendela konfirmasi 300 ms agar toggle yang dibatalkan re-render terdeteksi.
+- Field yang belum sesuai diperbaiki berurutan: klik kontrol, aktivasi label terkait, lalu tombol Spasi sebagai jalur keyboard. Opsi yang sudah terpilih tidak diklik lagi.
+- Validasi ketat dilakukan sebelum tombol Submit diklik. Jika gagal sebelum klik, status baris menjadi `failed_before_submit`.
+- Jika klik mungkin terjadi tetapi penerimaan tidak dapat dipastikan, status menjadi `pending` dan baris tidak dikirim ulang otomatis. Periksa bukti penerimaan atau catatan pemilik form sebelum memilih **Tandai terkirim** atau **Tandai belum terkirim**.
+- Hanya satu batch dapat berjalan pada satu waktu per profil Chrome (`navigator.locks`).
+- Setelah respons terkirim, extension mengikuti tautan **Submit another response** bila tersedia dan memverifikasi akun serta kontrol pada dokumen baru. Jika tautan tidak valid, verifikasi/login diperlukan, atau halaman penerimaan tidak dikenali, batch berhenti.
+
+Untuk investigasi, cari `[gform-submit]` di Console DevTools tab form dan panel, dan `[gform-autofill]` untuk Test Auto-fill. Log tidak memuat alamat email, ID, atau isi jawaban. Status `pending` dari sesi lama tidak direklasifikasi otomatis.
+
+## Pengujian Lokal
 
 ```bash
 .venv/bin/python -m unittest discover -v
 ```
 
-Tes Python membuat workbook sintetis. Tes browser menjalankan extension pada form sintetis dengan jaringan HTTP/HTTPS diarahkan ke fixture lokal atau diblokir. Chromium Playwright dipakai sebagai alat pengujian lokal saja.
+Tes Python membuat workbook sintetis dan menjalankan extension pada Google Form sintetis dengan jaringan HTTP/HTTPS diarahkan ke fixture lokal atau diblokir. Chromium Playwright hanya dipakai untuk tes browser lokal. `form_config.py` membaca `chrome-extension/config.local.mjs` untuk tes browser.
 
-Tes JavaScript bisa dijalankan dengan Node.js 22+:
+Tes JavaScript membutuhkan Node.js 22+:
 
 ```text
 node --test test_extension.mjs
 ```
 
-Jalankan dari folder proyek jika tersedia Node di WSL. Jika Node Windows tidak menerima path WSL, salin `test_extension.mjs` dan folder `chrome-extension` ke satu folder lokal Windows, lalu jalankan perintah dari sana.
+Jika Node Windows tidak dapat membaca path WSL, salin `test_extension.mjs` dan folder `chrome-extension` ke satu folder lokal Windows lalu jalankan perintah dari sana. Tes browser dan JavaScript mencakup `collect_email` `true`/`false`, kontrol `text`/`textarea`/`radio`/`checkbox`, validasi skema, dan regresi fokus tab.

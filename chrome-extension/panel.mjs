@@ -1,5 +1,5 @@
 import {
-  BeforeSubmitError, COLUMNS, FORM_ID, LABELS, digest, exportCsv, normalizeImport, planRows, runBatch, targetView,
+  BeforeSubmitError, FORM_ID, digest, exportCsv, normalizeImport, planRows, runBatch, targetView,
 } from "./batch.mjs";
 import {operateForm} from "./form.mjs";
 
@@ -67,9 +67,19 @@ function render() {
     get("summary").textContent = "Pilih file untuk melihat data yang siap dikirim.";
   }
 
+  const fields = data?.schema?.fields ?? [];
+  const previewHead = fields.length
+    ? ["Baris", ...fields.map((field) => field.label)].map((label) => {
+      const cell = document.createElement("th");
+      cell.scope = "col";
+      cell.textContent = label;
+      return cell;
+    })
+    : [];
+  get("preview-head").replaceChildren(...previewHead);
   const previewRows = (plan?.ready ?? []).slice(0, 5).map((item) => {
     const row = document.createElement("tr");
-    for (const value of [item.row, ...COLUMNS.map((column) => item.values[column])]) {
+    for (const value of [item.row, ...fields.map((field) => item.values[field.key])]) {
       const cell = row.insertCell();
       cell.textContent = String(value);
     }
@@ -144,11 +154,12 @@ async function lockBatch(operation) {
 }
 
 async function inject(mode, account = null, values = null, documentId = null) {
+  if (!data?.schema) throw new Error("Impor prepared_data.json terlebih dahulu.");
   try {
     const [execution] = await chrome.scripting.executeScript({
       target: documentId ? {tabId, documentIds: [documentId]} : {tabId},
       func: operateForm,
-      args: [FORM_ID, LABELS, mode, account, values],
+      args: [FORM_ID, data.schema, mode, account, values],
       injectImmediately: mode === "readiness",
     });
     if (execution?.result && ["readiness", "submit", "submission-state"].includes(mode)) {
@@ -242,7 +253,9 @@ async function dryRun() {
   const {ready, skipped} = planRows(data, ...bounds(), ledger);
   message("Memeriksa Google Form…");
   const result = await inspectTab();
-  get("account").textContent = result.email ? `Akun di form: ${result.email}` : "Form belum menampilkan akun Google.";
+  get("account").textContent = result.email
+    ? `Akun di form: ${result.email}`
+    : data.schema.collect_email ? "Form belum menampilkan akun Google." : "Form tidak mewajibkan akun Google.";
   if (!result.ready) {
     throw new Error("Locator ditemukan. Login manual di tab form atau periksa akses, lalu jalankan Dry Run lagi.");
   }

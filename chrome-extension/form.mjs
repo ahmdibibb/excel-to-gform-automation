@@ -1,5 +1,5 @@
 // Chrome serializes this function for injection, so all DOM helpers stay inside it.
-export async function operateForm(formId, labels, mode, expectedEmail, values) {
+export async function operateForm(formId, schema, mode, expectedEmail, values) {
   const testing = mode === "test-fill";
   const testReload = "Muat ulang tab Google Form setelah Test Auto-fill sebelum menjalankan Dry Run lagi.";
   const normalize = (text = "") => text.trim().replace(/\s+/gu, " ");
@@ -31,6 +31,12 @@ export async function operateForm(formId, labels, mode, expectedEmail, values) {
     console.info(`[gform-submit] ${stage} ${JSON.stringify(details)}`);
   const audit = (stage, details) =>
     console.info(`[gform-autofill] ${stage} ${JSON.stringify(details)}`);
+  const collectEmailRequired = schema.collect_email !== false;
+  const exactQuestionCount = schema.require_exact_question_count !== false;
+  const schemaFields = schema.fields;
+  const accountMatches = (controls) => expectedEmail === null || controls?.email === expectedEmail;
+  const fieldTarget = (field, rowValues) =>
+    field.fixed_value !== undefined ? field.fixed_value : (rowValues ? rowValues[field.key] : undefined);
 
   function blockSubmissionForTest() {
     if (globalThis.gformAutofillTestGuard) return;
@@ -105,16 +111,25 @@ export async function operateForm(formId, labels, mode, expectedEmail, values) {
   }
 
   function readAccount(form) {
-    const emailBox = unique(select(form, "[data-user-email-address]"), "akun Google");
-    const address = normalize(emailBox.getAttribute("data-user-email-address") ?? "");
+    const boxes = select(form, "[data-user-email-address]");
+    if (collectEmailRequired) {
+      const emailBox = unique(boxes, "akun Google");
+      const address = normalize(emailBox.getAttribute("data-user-email-address") ?? "");
+      const email = /^[^@\s]+@[^@\s]+\.[^@\s]+$/u.test(address) ? address : null;
+      return {email, emailBox};
+    }
+    const emailBox = boxes.length ? unique(boxes, "akun Google") : null;
+    const address = normalize(emailBox?.getAttribute("data-user-email-address") ?? "");
     const email = /^[^@\s]+@[^@\s]+\.[^@\s]+$/u.test(address) ? address : null;
     return {email, emailBox};
   }
 
-  function readControls(form = readForm(), account = readAccount(form)) {
+  function readControls(form = readForm(), account = readAccount(form), rowValues = values) {
     const {email, emailBox} = account;
-    const collectEmail = unique(select(emailBox, '[role="checkbox"]').filter((element) =>
-      /^(Rekam|Record)\b/iu.test(element.getAttribute("aria-label") ?? "")), "rekam email");
+    const collectEmail = collectEmailRequired
+      ? unique(select(emailBox, '[role="checkbox"]').filter((element) =>
+          /^(Rekam|Record)\b/iu.test(element.getAttribute("aria-label") ?? "")), "rekam email")
+      : null;
     const submit = testing ? null : unique(select(form, '[role="button"], button').filter((element) =>
       /^(Kirim|Submit)$/iu.test(normalize(element.getAttribute("aria-label") || element.innerText))), "Kirim");
     const questions = select(form, '[role="listitem"]').map((item) => {
@@ -122,34 +137,54 @@ export async function operateForm(formId, labels, mode, expectedEmail, values) {
       const text = heading?.querySelector(".M7eMe")?.textContent ?? heading?.textContent;
       return {item, title: normalize(text).replace(/\s*\*$/u, "")};
     }).filter(({title}) => title);
-    const getQuestion = (title, alternative) => unique(
-      questions.filter((question) => [title, alternative].includes(question.title)), title,
-    ).item;
-    const fields = Object.entries(labels).map(([column, title]) => {
-      const alternative = ["E", "F"].includes(column) ? `${title} (Isi dengan 0, jika belum ada)` : title;
-      const question = getQuestion(title, alternative);
-      const input = unique(select(question, 'input[type="text"]'), title);
-      return {input, column};
-    });
-    const errorQuestion = getQuestion("Apakah penginputan error?");
-    const no = unique(select(errorQuestion, '[role="radio"]').filter((element) =>
-      normalize(element.getAttribute("aria-label") ?? element.innerText) === "Tidak"), "Tidak");
-    const notes = [1, 2].map((number) => {
-      const title = `Keterangan error ${number}`;
-      return unique(select(getQuestion(title), "textarea"), title);
-    });
-    if (questions.length !== fields.length + notes.length + 1 ||
-        notes.some((note) => note.required || note.getAttribute("aria-required") === "true")) {
+    const getQuestion = (field) => {
+      const titles = [field.question, ...(field.question_aliases ?? [])].map(normalize);
+      return unique(questions.filter((question) => titles.includes(question.title)), field.label).item;
+    };
+    const fieldControls = new Map();
+    const fieldPairs = [];
+    for (const field of schemaFields) {
+      const question = getQuestion(field);
+      let control = null;
+      if (field.control === "text") {
+        control = unique(select(question, 'input[type="text"]'), field.label);
+      } else if (field.control === "textarea") {
+        control = unique(select(question, "textarea"), field.label);
+        const target = fieldTarget(field, rowValues);
+        const empty = target === undefined || target === "";
+        if (!field.required && empty &&
+            (control.required || control.getAttribute("aria-required") === "true")) {
+          throw new Error(`Textarea ${field.label} untuk field opsional tidak boleh required.`);
+        }
+      } else {
+        const options = select(question, `[role="${field.control}"]`);
+        const target = fieldTarget(field, rowValues);
+        if (target !== undefined && target !== "") {
+          control = unique(options.filter((element) =>
+            normalize(element.getAttribute("aria-label") ?? element.innerText) === normalize(target)), field.label);
+        } else if (rowValues === null) {
+          if (!options.length) throw new Error(`Tidak menemukan pilihan untuk ${field.label}.`);
+          control = options.find(enabled) ?? options[0];
+        } else {
+          if (field.required) throw new Error(`Nilai ${field.label} wajib diisi.`);
+          if (!options.length) throw new Error(`Tidak menemukan pilihan untuk ${field.label}.`);
+          control = options.find(enabled) ?? null;
+        }
+      }
+      fieldControls.set(field.key, {control});
+      if (control) fieldPairs.push([control, field.label]);
+    }
+    if (exactQuestionCount && questions.length !== schemaFields.length) {
       throw new Error("Struktur pertanyaan berubah. Periksa form sebelum melanjutkan.");
     }
     const inactive = [
-      [collectEmail, "checkbox email"], [no, "pilihan Tidak"],
+      ...(collectEmail ? [[collectEmail, "checkbox email"]] : []),
+      ...fieldPairs,
       ...(submit ? [[submit, "tombol Submit"]] : []),
-      ...fields.map(({input, column}) => [input, `kolom ${column}`]),
-      ...notes.map((note, index) => [note, `keterangan error ${index + 1}`]),
     ].filter(([control]) => !enabled(control)).map(([, name]) => name);
-    const ready = document.readyState === "complete" && Boolean(email) && !inactive.length;
-    return {email, ready, inactive, collectEmail, submit, fields, no, notes};
+    const ready = document.readyState === "complete" &&
+      (!collectEmailRequired || Boolean(email)) && !inactive.length;
+    return {email, ready, inactive, collectEmail, submit, fieldControls};
   }
 
   function probeReadiness() {
@@ -172,14 +207,17 @@ export async function operateForm(formId, labels, mode, expectedEmail, values) {
     } catch (error) {
       return {...state, detail: error.message};
     }
-    state.account = !account.email ? "missing" : account.email === expectedEmail ? "matched" : "different";
-    if (state.account !== "matched") {
+    state.account = !account.email
+      ? (collectEmailRequired ? "missing" : "not-required")
+      : (expectedEmail === null || account.email === expectedEmail ? "matched" : "different");
+    if (state.account === "missing") {
+      return {...state, detail: "Alamat akun Google belum ditampilkan oleh form."};
+    }
+    if (state.account === "different") {
       return {
         ...state,
-        fatal: state.account === "different",
-        detail: state.account === "different"
-          ? "Akun Google di dokumen baru berbeda dari akun Dry Run."
-          : "Alamat akun Google belum ditampilkan oleh form.",
+        fatal: true,
+        detail: "Akun Google di dokumen baru berbeda dari akun Dry Run.",
       };
     }
     try {
@@ -203,7 +241,7 @@ export async function operateForm(formId, labels, mode, expectedEmail, values) {
       // A question can temporarily disappear while Google replaces its DOM.
       return null;
     }
-    if (controls.email && controls.email !== expectedEmail) {
+    if (expectedEmail !== null && controls.email && controls.email !== expectedEmail) {
       throw new Error("Akun Google berubah atau kontrol form belum siap.");
     }
     return controls;
@@ -222,7 +260,7 @@ export async function operateForm(formId, labels, mode, expectedEmail, values) {
   async function waitForReady() {
     const controls = await waitFor(() => {
       const current = readAvailable();
-      return current?.ready && current.email === expectedEmail ? current : null;
+      return current?.ready && (expectedEmail === null || current.email === expectedEmail) ? current : null;
     });
     if (!controls) throw new Error("Akun Google atau kontrol form belum siap.");
     return controls;
@@ -252,10 +290,14 @@ export async function operateForm(formId, labels, mode, expectedEmail, values) {
   }
 
   function fieldState(field, controls) {
-    const control = controls?.email === expectedEmail ? field.locate(controls) : null;
+    if (field.optionalBlank) {
+      const control = controls ? field.locate(controls) : null;
+      return control ? {control, state: "matched"} : {state: "matched"};
+    }
+    const control = accountMatches(controls) ? field.locate(controls) : null;
     if (!control) return {state: "unavailable"};
     if (!enabled(control)) return {control, state: "disabled"};
-    if (field.value === null) {
+    if (field.option) {
       const checked = control.getAttribute("aria-checked");
       const state = checked === "true" ? "matched" : checked === "false" ? "unchecked" : "unknown";
       return {control, state};
@@ -322,7 +364,7 @@ export async function operateForm(formId, labels, mode, expectedEmail, values) {
       const sample = {
         state: current.state,
         elapsedMs: Math.round(performance.now() - started),
-        ...(field.value === null && {
+        ...(field.option && {
           ariaChecked: ariaOf(current.control),
           sameControl: current.control === control,
           originalConnected: Boolean(control?.isConnected),
@@ -335,14 +377,14 @@ export async function operateForm(formId, labels, mode, expectedEmail, values) {
         transitions.push(sample);
         if (sample.state === "matched") sawMatched = true;
         if (sawMatched && sample.state === "unchecked") reverted = true;
-        if (testing && field.value === null) audit("option-transition", {
+        if (testing && field.option) audit("option-transition", {
           field: field.name, attempt: transitions.length, ...sample,
         });
       }
       last = sample;
       if (current.state === "invalid") break;
       if (current.state === "matched") {
-        if (field.value !== null) break;
+        if (!field.option) break;
         // Options are confirmed over a short window so a toggle that is reverted
         // by a Google re-render is observed instead of reported as success.
         if (!confirmUntil) confirmUntil = performance.now() + 300;
@@ -398,7 +440,7 @@ export async function operateForm(formId, labels, mode, expectedEmail, values) {
     const details = {
       field: field.name, attempt, before, after: result.state, interaction,
       interactions, elapsedMs: result.elapsedMs, reverted: result.reverted,
-      ...(field.value === null && {
+      ...(field.option && {
         ariaCheckedBefore: before === "matched" ? true : before === "unchecked" ? false : null,
         ariaCheckedAfter: result.state === "matched" ? true : result.state === "unchecked" ? false : null,
         transitions: result.transitions,
@@ -439,16 +481,23 @@ export async function operateForm(formId, labels, mode, expectedEmail, values) {
     await waitForReady();
     await waitForQuiet();
     if (testing) blockSubmissionForTest();
-    const fieldSpecs = [
-      ...Object.keys(labels).map((name, index) => ({
-        name, value: values[name], locate: ({fields}) => fields[index].input,
-      })),
-      ...[1, 2].map((number) => ({
-        name: `keterangan error ${number}`, value: "", locate: ({notes}) => notes[number - 1],
-      })),
-      {name: "email Google", value: null, locate: ({collectEmail}) => collectEmail},
-      {name: "pilihan Tidak", value: null, locate: ({no}) => no},
-    ];
+    const fieldSpecs = schemaFields.map((field) => {
+      const option = field.control === "radio" || field.control === "checkbox";
+      const target = fieldTarget(field, values);
+      return {
+        name: field.label,
+        option,
+        optionalBlank: option && !field.required && !target,
+        value: option ? null : (target ?? ""),
+        locate: ({fieldControls}) => fieldControls.get(field.key)?.control ?? null,
+      };
+    });
+    if (collectEmailRequired) {
+      fieldSpecs.push({
+        name: "email Google", option: true, optionalBlank: false, value: null,
+        locate: ({collectEmail}) => collectEmail,
+      });
+    }
     for (const field of fieldSpecs) await applyField(field, 1);
     // Repair pass on live controls: label activation, then keyboard activation.
     // Each attempt is verified; a checked option is never toggled again.
@@ -471,8 +520,8 @@ export async function operateForm(formId, labels, mode, expectedEmail, values) {
         failures.push(field.name);
         if (!testing) log("field-validation-failed", {field: field.name, state});
       }
-      const aria = field.value === null ? control?.getAttribute("aria-checked") : null;
-      return {field: field.name, state, ...(field.value === null && {
+      const aria = field.option ? control?.getAttribute("aria-checked") : null;
+      return {field: field.name, state, ...(field.option && {
         role: control?.getAttribute("role") ?? null,
         ariaChecked: aria === "true" ? true : aria === "false" ? false : null,
       })};
@@ -481,13 +530,16 @@ export async function operateForm(formId, labels, mode, expectedEmail, values) {
       audit("final", fieldResults);
       return {fieldResults};
     }
-    const emailMatches = email === expectedEmail;
-    const emailChecked = states.get("email Google") === "matched";
-    const noChecked = states.get("pilihan Tidak") === "matched";
+    const emailMatches = expectedEmail === null || email === expectedEmail;
+    const emailChecked = !collectEmailRequired || states.get("email Google") === "matched";
+    const optionFields = fieldSpecs.filter((field) => field.option && field.name !== "email Google");
+    const optionsChecked = optionFields.every((field) => states.get(field.name) === "matched");
     const submitEnabled = enabled(submit);
     if (!submitEnabled) failures.push("tombol Submit");
     if (blockingOverlay()) failures.push("dialog atau verifikasi");
-    const details = {button: submit.tagName, submitEnabled, emailMatches, emailChecked, noChecked, failures};
+    const details = {
+      button: submit.tagName, submitEnabled, emailMatches, emailChecked, optionsChecked, failures,
+    };
     if (failures.length) {
       log("blocked-before-click", details);
       throw new Error(`Validasi sebelum klik gagal: ${failures.join(", ")}.`);

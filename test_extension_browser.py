@@ -16,14 +16,83 @@ FORM_URL = f"{FORM_BASE_URL}?hl=id"
 RECEIPT_URL = FORM_URL.replace("viewform?hl=id", "formResponse")
 AGAIN_URL = f"https://docs.google.com/forms/u/1/d/e/{FORM_ID}/viewform?usp=form_confirm&authuser=1"
 ACCOUNT = "uji@example.com"
-FIELDS = {
-    "B": "NOREK / NOMEN Induk Apartemen",
-    "C": "Nama Unit Apartemen yang Di-input",
-    "D": "ORDER 1 / CASE ID",
-    "E": "PERSON ID (Isi dengan 0, jika belum ada)",
-    "F": "NOMEN / NOREK Unit Apartemen (Isi dengan 0, jika belum ada)",
+SCHEMA = {
+    "name": "Template uji browser",
+    "collect_email": True,
+    "require_exact_question_count": True,
+    "fields": [
+        {
+            "key": "order_id", "label": "Order ID", "question": "Order ID",
+            "headers": ["Order ID"], "control": "text",
+            "value_type": "identifier", "required": True,
+        },
+        {
+            "key": "item_name", "label": "Item name", "question": "Item name",
+            "headers": ["Item name"], "control": "text",
+            "value_type": "text", "required": True,
+        },
+        {
+            "key": "case_id", "label": "Case ID", "question": "Case ID",
+            "headers": ["Case ID"], "control": "text",
+            "value_type": "identifier", "required": True,
+        },
+        {
+            "key": "person_id", "label": "Person ID",
+            "question": "Person ID (Isi dengan 0, jika belum ada)",
+            "question_aliases": ["Person ID"], "headers": ["Person ID"],
+            "control": "text", "value_type": "identifier", "required": True,
+        },
+        {
+            "key": "unit_id", "label": "Unit ID",
+            "question": "Unit ID (Isi dengan 0, jika belum ada)",
+            "question_aliases": ["Unit ID"], "headers": ["Unit ID"],
+            "control": "text", "value_type": "identifier", "required": True,
+        },
+        {
+            "key": "notes_1", "label": "Notes 1", "question": "Error notes 1",
+            "control": "textarea", "value_type": "text", "required": False,
+            "fixed_value": "",
+        },
+        {
+            "key": "notes_2", "label": "Notes 2", "question": "Error notes 2",
+            "control": "textarea", "value_type": "text", "required": False,
+            "fixed_value": "",
+        },
+        {
+            "key": "confirmation", "label": "Confirmation", "question": "Confirmation",
+            "control": "checkbox", "value_type": "text", "required": True,
+            "fixed_value": "Yes",
+        },
+        {
+            "key": "status_error", "label": "Status",
+            "question": "Is there an input error?", "control": "radio",
+            "value_type": "text", "required": True, "fixed_value": "No",
+        },
+    ],
 }
-ANSWERS = {"B": "001", "C": "Unit uji", "D": "CASE-02", "E": "000123456789123456789", "F": "0002"}
+ANSWERS = {
+    "order_id": "001",
+    "item_name": "Item uji",
+    "case_id": "CASE-02",
+    "person_id": "000123456789123456789",
+    "unit_id": "0002",
+}
+ROW_VALUES = {
+    **ANSWERS,
+    "status_error": "No",
+    "notes_1": "",
+    "notes_2": "",
+    "confirmation": "Yes",
+}
+
+
+def prepared(rows, *, schema=None, sheet="Uji", range_=None):
+    if range_ is None:
+        range_ = [rows[0]["row"], rows[-1]["row"]]
+    return {
+        "version": 3, "sheet": sheet, "range": range_,
+        "schema": schema or SCHEMA, "rows": rows,
+    }
 
 
 def receipt_markup(again_url):
@@ -42,13 +111,23 @@ def audit_entries(logs, stage):
 
 def form_markup(*, delayed_choices=False, hydrate=False, email_selected=False,
                 email_label=False, email_lost_clicks=0, email_replace_on_click=False,
-                email_keyboard=False, visibility_raf=False):
+                email_keyboard=False, visibility_raf=False, include_email=True):
     delay = 200 if delayed_choices else 0
     disabled = "true" if hydrate else "false"
     checked = "true" if email_selected else "false"
     fields = "".join(question(title, f'<input id="{key}" type="text" required>')
-                     for key, title in FIELDS.items())
-    radio = '<div id="no" role="radio" aria-label="Tidak" aria-checked="false" tabindex="0">Tidak</div>'
+                     for key, title in {
+                         "B": "Order ID",
+                         "C": "Item name",
+                         "D": "Case ID",
+                         "E": "Person ID (Isi dengan 0, jika belum ada)",
+                         "F": "Unit ID (Isi dengan 0, jika belum ada)",
+                     }.items())
+    radio = '<div id="no" role="radio" aria-label="No" aria-checked="false" tabindex="0">No</div>'
+    confirmation = (
+        '<div id="confirm" role="checkbox" aria-label="Yes" '
+        'aria-checked="false" tabindex="0">Yes</div>'
+    )
     email_control = (
         f'<div id="email" role="checkbox" aria-label="Rekam alamat email" '
         f'aria-checked="{checked}" tabindex="0">Rekam alamat email</div>'
@@ -58,15 +137,18 @@ def form_markup(*, delayed_choices=False, hydrate=False, email_selected=False,
         f'<span>Rekam alamat email</span></label>'
         if email_label else email_control
     )
+    account_block = (
+        f'<div data-user-email-address="{ACCOUNT}">{email_block}</div>'
+        if include_email else ""
+    )
     return f"""<!doctype html><html lang="id"><body>
       <form method="POST" action="/forms/d/e/{FORM_ID}/formResponse">
-        <div data-user-email-address="{ACCOUNT}">
-          {email_block}
-        </div>
+        {account_block}
         {fields}
-        {question("Apakah penginputan error?", radio)}
-        {question("Keterangan error 1", '<textarea id="note1">isi lama</textarea>')}
-        {question("Keterangan error 2", '<textarea id="note2">isi lama</textarea>')}
+        {question("Is there an input error?", radio)}
+        {question("Error notes 1", '<textarea id="note1">isi lama</textarea>')}
+        {question("Error notes 2", '<textarea id="note2">isi lama</textarea>')}
+        {question("Confirmation", confirmation)}
         <div id="send" role="button" aria-label="Submit" aria-disabled="{disabled}" tabindex="0">Submit</div>
         <div id="submit-alert" role="alert"></div>
       </form>
@@ -90,9 +172,9 @@ def form_markup(*, delayed_choices=False, hydrate=False, email_selected=False,
           }};
           requestAnimationFrame(commit);
         }};
-        let lostClicks = {email_lost_clicks};
+        let lostClicks = {email_lost_clicks if include_email else 0};
         let replacedEmail = false;
-        if ({str(email_label).lower()}) {{
+        if ({str(bool(include_email and email_label)).lower()}) {{
           document.getElementById('email-label').addEventListener('click', (event) => {{
             if (event.target !== event.currentTarget) return;
             document.getElementById('email').dispatchEvent(
@@ -100,7 +182,7 @@ def form_markup(*, delayed_choices=False, hydrate=False, email_selected=False,
             );
           }});
         }}
-        if ({str(email_keyboard).lower()}) {{
+        if ({str(bool(include_email and email_keyboard)).lower()}) {{
           form.addEventListener('keydown', (event) => {{
             if (event.target.id !== 'email') return;
             if (event.key !== ' ' && event.code !== 'Space') return;
@@ -109,7 +191,7 @@ def form_markup(*, delayed_choices=False, hydrate=False, email_selected=False,
           }});
         }}
         form.addEventListener('click', (event) => {{
-          const control = event.target.closest('#email, #no');
+          const control = event.target.closest('#email, #no, #confirm');
           if (!control) return;
           if (control.id === 'email' && lostClicks > 0) {{
             lostClicks -= 1;
@@ -124,7 +206,7 @@ def form_markup(*, delayed_choices=False, hydrate=False, email_selected=False,
           }} else {{
             toggle(control);
           }}
-          if ({str(email_replace_on_click).lower()} && control.id === 'email' && !replacedEmail) {{
+          if ({str(bool(include_email and email_replace_on_click)).lower()} && control.id === 'email' && !replacedEmail) {{
             replacedEmail = true;
             const replacement = control.cloneNode(true);
             replacement.setAttribute('aria-checked', 'false');
@@ -215,19 +297,60 @@ class ExtensionBrowserTest(unittest.TestCase):
         self.panel.goto(f"{self.origin}/index.html?tab={tab}")
         expect(self.panel.locator("#status")).to_have_text("Pilih prepared_data.json untuk memulai.")
         fixture = self.folder / "prepared_data.json"
-        fixture.write_text(json.dumps({
-            "version": 2, "sheet": "Uji", "range": [2, 2], "rows": [{"row": 2, "values": ANSWERS}],
-        }), encoding="utf-8")
+        fixture.write_text(
+            json.dumps(prepared([{"row": 2, "values": ROW_VALUES}])), encoding="utf-8",
+        )
         self.panel.locator("#file").set_input_files(fixture)
 
     def test_dry_run_checks_account_and_form_without_filling_or_submitting(self):
         self.panel.get_by_role("button", name="Dry Run").click()
         expect(self.panel.locator("#status")).to_contain_text("Dry Run selesai")
         expect(self.panel.locator("#account")).to_contain_text(ACCOUNT)
-        expect(self.panel.get_by_role("cell", name=ANSWERS["E"])).to_be_visible()
+        expect(self.panel.locator("#preview-head")).to_contain_text("Order ID")
+        expect(self.panel.get_by_role("cell", name=ANSWERS["person_id"])).to_be_visible()
         expect(self.panel.get_by_role("button", name="Start", exact=True)).to_be_disabled()
         expect(self.page.locator("#B")).to_have_value("")
         expect(self.page.locator("body")).not_to_have_attribute("data-clicked", "true")
+        self.assertFalse(any(method == "POST" for method, _ in self.requests))
+
+    def test_form_without_email_collection_skips_email_checkbox_and_account(self):
+        schema = {**SCHEMA, "collect_email": False}
+        state = {"accept": False}
+
+        def form_route(route):
+            body = form_markup(include_email=False)
+            if state["accept"]:
+                body = body.replace("document.body.dataset.accept === 'navigation'", "true")
+            route.fulfill(status=200, content_type="text/html", body=body)
+
+        self.page.route(FORM_URL, form_route)
+        self.page.reload()
+        fixture = prepared([{"row": 2, "values": ROW_VALUES}], schema=schema)
+        self.panel.locator("#file").set_input_files({
+            "name": "no-email.json", "mimeType": "application/json",
+            "buffer": json.dumps(fixture).encode("utf-8"),
+        })
+        self.panel.get_by_role("button", name="Dry Run").click()
+        expect(self.panel.locator("#status")).to_contain_text("Dry Run selesai")
+        expect(self.panel.locator("#account")).to_contain_text("Form tidak mewajibkan akun Google")
+        self.panel.get_by_role("button", name="Test Auto-fill", exact=True).click(timeout=3000)
+        expect(self.panel.locator("#status")).to_contain_text("9/9 field cocok", timeout=12000)
+        expect(self.page.locator("#B")).to_have_value(ANSWERS["order_id"])
+        expect(self.page.locator("#no")).to_have_attribute("aria-checked", "true")
+        expect(self.page.locator("#confirm")).to_have_attribute("aria-checked", "true")
+
+        state["accept"] = True
+        self.page.reload()
+        self.panel.get_by_role("button", name="Dry Run").click()
+        expect(self.panel.locator("#status")).to_contain_text("Dry Run selesai")
+        self.panel.locator("#permission").check()
+        self.panel.once("dialog", lambda dialog: dialog.accept("KIRIM 1"))
+        self.panel.get_by_role("button", name="Start", exact=True).click()
+        expect(self.panel.locator("#status")).to_have_text(
+            "1 respons terkonfirmasi.", timeout=12000)
+        storage = self.worker.evaluate("() => chrome.storage.local.get(null)")
+        records = [entry for key, entry in storage.items() if key.startswith("result:")]
+        self.assertEqual([entry["status"] for entry in records], ["confirmed"])
         self.assertFalse(any(method == "POST" for method, _ in self.requests))
 
     def test_test_autofill_fills_and_reports_dom_replacement_without_submit(self):
@@ -244,10 +367,11 @@ class ExtensionBrowserTest(unittest.TestCase):
         self.panel.get_by_role("button", name="Dry Run").click()
         expect(self.panel.locator("#status")).to_contain_text("Dry Run selesai")
         self.panel.get_by_role("button", name="Test Auto-fill", exact=True).click(timeout=3000)
-        expect(self.panel.locator("#status")).to_contain_text("9/9 field cocok")
-        expect(self.page.locator("#B")).to_have_value(ANSWERS["B"])
+        expect(self.panel.locator("#status")).to_contain_text("10/10 field cocok")
+        expect(self.page.locator("#B")).to_have_value(ANSWERS["order_id"])
         expect(self.page.locator("#email")).to_have_attribute("aria-checked", "true")
         expect(self.page.locator("#no")).to_have_attribute("aria-checked", "true")
+        expect(self.page.locator("#confirm")).to_have_attribute("aria-checked", "true")
         expect(self.page.locator("#note2")).to_have_value("")
         expect(self.page.locator("body")).not_to_have_attribute("data-clicked", "true")
         self.page.locator("#send").click()
@@ -261,7 +385,7 @@ class ExtensionBrowserTest(unittest.TestCase):
         self.assertIn('"sameControl":false', audit)
         self.assertIn('"ariaChecked":true', audit)
         self.assertNotIn(ACCOUNT, audit)
-        self.assertNotIn(ANSWERS["E"], audit)
+        self.assertNotIn(ANSWERS["person_id"], audit)
         self.assertFalse(any(method == "POST" for method, _ in self.requests))
 
     def test_test_autofill_needs_no_submit_control_and_reports_invalid_options(self):
@@ -272,8 +396,9 @@ class ExtensionBrowserTest(unittest.TestCase):
             document.querySelector('#no').addEventListener('click', (event) => event.stopPropagation());
         }""")
         self.panel.get_by_role("button", name="Test Auto-fill", exact=True).click(timeout=3000)
-        expect(self.panel.locator("#status")).to_contain_text("pilihan Tidak (unchecked)", timeout=10000)
-        expect(self.page.locator("#C")).to_have_value(ANSWERS["C"])
+        expect(self.panel.locator("#status")).to_contain_text("Status (unchecked)", timeout=16000)
+        expect(self.page.locator("#C")).to_have_value(ANSWERS["item_name"])
+        expect(self.page.locator("#confirm")).to_have_attribute("aria-checked", "true")
         self.assertEqual(self.worker.evaluate("() => chrome.storage.local.get(null)"), {})
         self.assertFalse(any(method == "POST" for method, _ in self.requests))
 
@@ -308,7 +433,7 @@ class ExtensionBrowserTest(unittest.TestCase):
                          [(1, "control", False), (2, "label", False),
                           (2, "control", True), (3, "keyboard", False)])
         self.assertNotIn(ACCOUNT, "\n".join(logs))
-        self.assertNotIn(ANSWERS["E"], "\n".join(logs))
+        self.assertNotIn(ANSWERS["person_id"], "\n".join(logs))
         self.assertFalse(any(method == "POST" for method, _ in self.requests))
         self.assertEqual(self.worker.evaluate("() => chrome.storage.local.get(null)"), {})
         self.assertFalse(self.page.evaluate("() => document.body.dataset.clicked === 'true'"))
@@ -323,7 +448,7 @@ class ExtensionBrowserTest(unittest.TestCase):
         self.panel.get_by_role("button", name="Dry Run").click()
         expect(self.panel.locator("#status")).to_contain_text("Dry Run selesai")
         self.panel.get_by_role("button", name="Test Auto-fill", exact=True).click(timeout=3000)
-        expect(self.panel.locator("#status")).to_contain_text("9/9 field cocok", timeout=12000)
+        expect(self.panel.locator("#status")).to_contain_text("10/10 field cocok", timeout=12000)
         expect(self.page.locator("#email")).to_have_attribute("aria-checked", "true")
         results = [entry for entry in audit_entries(logs, "field-result")
                    if entry["field"] == "email Google"]
@@ -345,19 +470,20 @@ class ExtensionBrowserTest(unittest.TestCase):
         self.panel.get_by_role("button", name="Dry Run").click()
         expect(self.panel.locator("#status")).to_contain_text("Dry Run selesai")
         self.panel.get_by_role("button", name="Test Auto-fill", exact=True).click(timeout=3000)
-        expect(self.panel.locator("#status")).to_contain_text("9/9 field cocok")
+        expect(self.panel.locator("#status")).to_contain_text("10/10 field cocok")
         expect(self.page.locator("#email")).to_have_attribute("aria-checked", "true")
         expect(self.page.locator("#no")).to_have_attribute("aria-checked", "true")
+        expect(self.page.locator("#confirm")).to_have_attribute("aria-checked", "true")
         self.assertEqual(self.page.evaluate("() => window.clicks"), {"email": 0, "no": 1})
 
     def test_matching_receipt_requires_recorded_confirmation(self):
         result = self.panel.evaluate(
-            """async ({id, labels, email, answers}) => {
+            """async ({id, schema, email, values}) => {
                 const {operateForm} = await import('./form.mjs');
                 const tabId = Number(new URL(location.href).searchParams.get("tab"));
                 const execute = async (mode, account = null) =>
                     (await chrome.scripting.executeScript({
-                        target: {tabId}, func: operateForm, args: [id, labels, mode, account, answers],
+                        target: {tabId}, func: operateForm, args: [id, schema, mode, account, values],
                     }))[0].result;
                 const wrong = await execute('submit', 'other@example.com');
                 const simulatedClick = await execute('submit', email);
@@ -366,6 +492,7 @@ class ExtensionBrowserTest(unittest.TestCase):
                     target: {tabId}, func: () => [
                         document.querySelector('#E').value,
                         document.querySelector('#no').getAttribute('aria-checked'),
+                        document.querySelector('#confirm').getAttribute('aria-checked'),
                         document.querySelector('#email').getAttribute('aria-checked'),
                         document.querySelector('#note1').value,
                         document.querySelector('#note2').value,
@@ -379,15 +506,16 @@ class ExtensionBrowserTest(unittest.TestCase):
                 }});
                 return {wrong, simulatedClick, withoutMessage, filled, receipt: await execute('receipt')};
             }""",
-            {"id": FORM_ID, "labels": {
-                **FIELDS, "E": "PERSON ID", "F": "NOMEN / NOREK Unit Apartemen",
-            }, "email": ACCOUNT, "answers": ANSWERS},
+            {"id": FORM_ID, "schema": SCHEMA, "email": ACCOUNT, "values": ROW_VALUES},
         )
         self.assertIn("Akun Google berubah", result["wrong"]["error"])
         self.assertEqual(result["simulatedClick"], {"clickObserved": True})
         self.assertIs(result["withoutMessage"], False)
         self.assertIs(result["receipt"], True)
-        self.assertEqual(result["filled"], [ANSWERS["E"], "true", "true", "", ""])
+        self.assertEqual(
+            result["filled"],
+            [ANSWERS["person_id"], "true", "true", "true", "", ""],
+        )
         self.assertFalse(any(method == "POST" for method, _ in self.requests))
 
     def test_approval_and_local_receipt_prevent_repeat_in_new_panel(self):
@@ -413,7 +541,7 @@ class ExtensionBrowserTest(unittest.TestCase):
             new_panel.get_by_role("button", name="Ekspor hasil CSV").click()
         csv = Path(event.value.path()).read_text(encoding="utf-8")
         self.assertIn('"2","Uji","confirmed"', csv)
-        self.assertNotIn(ANSWERS["E"], csv)
+        self.assertNotIn(ANSWERS["person_id"], csv)
         self.assertFalse(any(method == "POST" for method, _ in self.requests))
 
     def load_two_response_fixture(self, again_url=AGAIN_URL):
@@ -421,11 +549,11 @@ class ExtensionBrowserTest(unittest.TestCase):
         self.page.route(RECEIPT_URL, lambda route: route.fulfill(
             status=200, content_type="text/html", body=receipt_markup(again_url),
         ))
-        fixture = {
-            "version": 2, "sheet": "Uji", "range": [5, 6],
-            "rows": [{"row": row, "values": {**ANSWERS, "D": f"CASE-0{row}"}}
-                     for row in (5, 6)],
-        }
+        fixture = prepared(
+            [{"row": row, "values": {**ROW_VALUES, "case_id": f"CASE-0{row}"}}
+             for row in (5, 6)],
+            range_=[5, 6],
+        )
         self.panel.locator("#file").set_input_files({
             "name": "fixture.json", "mimeType": "application/json",
             "buffer": json.dumps(fixture).encode("utf-8"),
@@ -529,8 +657,8 @@ class ExtensionBrowserTest(unittest.TestCase):
         logs = []
         self.page.on("console", lambda event: logs.append(event.text))
         self.start_approved_fixture()
-        expect(self.panel.locator("#status")).to_contain_text("Validasi sebelum klik gagal: C")
-        expect(self.page.locator("#C")).to_have_value(ANSWERS["C"])
+        expect(self.panel.locator("#status")).to_contain_text("Validasi sebelum klik gagal: Item name")
+        expect(self.page.locator("#C")).to_have_value(ANSWERS["item_name"])
         expect(self.page.locator("body")).not_to_have_attribute("data-clicked", "true")
         self.assertEqual(self.page.url, FORM_URL)
         self.assertTrue(any("blocked-before-click" in log for log in logs))
@@ -539,7 +667,7 @@ class ExtensionBrowserTest(unittest.TestCase):
         records = [item for key, item in storage.items() if key.startswith("result:")]
         self.assertEqual([record["status"] for record in records], ["failed_before_submit"])
         expect(self.panel.locator("#summary")).to_have_text("1 siap, 0 dilewati.")
-        self.assertTrue(any('"field":"C","state":"invalid"' in log for log in logs))
+        self.assertTrue(any('"field":"Item name","state":"invalid"' in log for log in logs))
 
     def test_unselected_options_can_be_retried_after_proven_no_submit_click(self):
         self.page.evaluate("""() => {
@@ -571,7 +699,7 @@ class ExtensionBrowserTest(unittest.TestCase):
             const label = document.createElement('label');
             label.htmlFor = radio.id;
             radio.replaceWith(label);
-            label.append(radio, document.createTextNode('Tidak'));
+            label.append(radio, document.createTextNode('No'));
             document.addEventListener('click', (event) => {
                 if (event.target === radio) event.stopPropagation();
             }, true);
@@ -586,12 +714,12 @@ class ExtensionBrowserTest(unittest.TestCase):
         self.page.on("console", lambda event: logs.append(event.text))
         self.start_approved_fixture()
         expect(self.panel.locator("#status")).to_have_text("1 respons terkonfirmasi.", timeout=10000)
-        self.assertTrue(any('"field":"pilihan Tidak"' in line and '"interaction":"label"' in line
+        self.assertTrue(any('"field":"Status"' in line and '"interaction":"label"' in line
                             for line in logs if "field-check" in line))
-        self.assertTrue(any('"field":"pilihan Tidak"' in line and '"ariaCheckedBefore":false' in line
+        self.assertTrue(any('"field":"Status"' in line and '"ariaCheckedBefore":false' in line
                             and '"ariaCheckedAfter":true' in line for line in logs))
         self.assertNotIn(ACCOUNT, "\n".join(logs))
-        self.assertNotIn(ANSWERS["E"], "\n".join(logs))
+        self.assertNotIn(ANSWERS["person_id"], "\n".join(logs))
         self.assertFalse(any(method == "POST" for method, _ in self.requests))
 
     def test_retries_only_fields_reset_after_initial_fill(self):
@@ -610,15 +738,15 @@ class ExtensionBrowserTest(unittest.TestCase):
         self.start_approved_fixture()
         expect(self.panel.locator("#status")).to_have_text("1 respons terkonfirmasi.")
         retries = [line for line in logs if "field-check" in line and '"attempt":2' in line]
-        self.assertTrue(any('"field":"D"' in line for line in retries))
-        self.assertTrue(any('"field":"keterangan error 2"' in line for line in retries))
-        self.assertFalse(any('"field":"B"' in line or '"field":"email Google"' in line for line in retries))
+        self.assertTrue(any('"field":"Case ID"' in line for line in retries))
+        self.assertTrue(any('"field":"Notes 2"' in line for line in retries))
+        self.assertFalse(any('"field":"Order ID"' in line or '"field":"email Google"' in line for line in retries))
         self.assertFalse(any(method == "POST" for method, _ in self.requests))
 
-    def test_dry_run_rejects_two_tidak_radios_within_the_same_question(self):
+    def test_dry_run_rejects_two_matching_radios_within_the_same_question(self):
         self.page.locator("#no").evaluate("(control) => control.after(control.cloneNode(true))")
         self.panel.get_by_role("button", name="Dry Run").click()
-        expect(self.panel.locator("#status")).to_contain_text("Tidak menemukan satu kontrol untuk Tidak")
+        expect(self.panel.locator("#status")).to_contain_text("Tidak menemukan satu kontrol untuk Status")
         expect(self.panel.get_by_role("button", name="Start", exact=True)).to_be_disabled()
         expect(self.page.locator("body")).not_to_have_attribute("data-clicked", "true")
 
@@ -640,13 +768,10 @@ class ExtensionBrowserTest(unittest.TestCase):
         self.page.reload()
         initial_log = []
         self.page.on("console", lambda event: initial_log.append(event.text))
-        fixture = {
-            "version": 2, "sheet": "Uji", "range": [4, 5],
-            "rows": [
-                {"row": 4, "values": ANSWERS},
-                {"row": 5, "values": {**ANSWERS, "D": "CASE-05"}},
-            ],
-        }
+        fixture = prepared([
+            {"row": 4, "values": ROW_VALUES},
+            {"row": 5, "values": {**ROW_VALUES, "case_id": "CASE-05"}},
+        ], range_=[4, 5])
         self.panel.locator("#file").set_input_files({
             "name": "fixture.json", "mimeType": "application/json",
             "buffer": json.dumps(fixture).encode("utf-8"),
@@ -664,7 +789,7 @@ class ExtensionBrowserTest(unittest.TestCase):
                          [(4, "confirmed"), (5, "confirmed")])
         before = [line for line in initial_log if "[gform-submit] before-click " in line]
         self.assertEqual(len(before), 2)
-        self.assertTrue(all('"emailChecked":true' in line and '"noChecked":true' in line for line in before))
+        self.assertTrue(all('"emailChecked":true' in line and '"optionsChecked":true' in line for line in before))
         self.assertFalse(any(method == "POST" for method, _ in self.requests))
 
     def test_next_document_can_load_before_its_controls_exist(self):
@@ -687,11 +812,11 @@ class ExtensionBrowserTest(unittest.TestCase):
         self.page.reload()
         logs = []
         self.panel.on("console", lambda event: logs.append(event.text))
-        fixture = {
-            "version": 2, "sheet": "Uji", "range": [4, 6],
-            "rows": [{"row": row, "values": {**ANSWERS, "D": f"CASE-0{row}"}}
-                     for row in range(4, 7)],
-        }
+        fixture = prepared(
+            [{"row": row, "values": {**ROW_VALUES, "case_id": f"CASE-0{row}"}}
+             for row in range(4, 7)],
+            range_=[4, 6],
+        )
         self.panel.locator("#file").set_input_files({
             "name": "fixture.json", "mimeType": "application/json",
             "buffer": json.dumps(fixture).encode("utf-8"),
@@ -713,7 +838,7 @@ class ExtensionBrowserTest(unittest.TestCase):
         self.assertTrue(any('"row":5' in line and '"newDocument":true' in line
                             for line in logs if "content-script-ready" in line))
         self.assertNotIn(ACCOUNT, "\n".join(logs))
-        self.assertNotIn(ANSWERS["E"], "\n".join(logs))
+        self.assertNotIn(ANSWERS["person_id"], "\n".join(logs))
         self.assertFalse(any(method == "POST" for method, _ in self.requests))
 
     def test_next_form_timeout_names_disabled_control_without_retrying_submit(self):
@@ -726,13 +851,10 @@ class ExtensionBrowserTest(unittest.TestCase):
         self.page.route(FORM_URL, blocked_next_form)
         logs = []
         self.panel.on("console", lambda event: logs.append(event.text))
-        fixture = {
-            "version": 2, "sheet": "Uji", "range": [4, 5],
-            "rows": [
-                {"row": 4, "values": ANSWERS},
-                {"row": 5, "values": {**ANSWERS, "D": "CASE-05"}},
-            ],
-        }
+        fixture = prepared([
+            {"row": 4, "values": ROW_VALUES},
+            {"row": 5, "values": {**ROW_VALUES, "case_id": "CASE-05"}},
+        ], range_=[4, 5])
         self.panel.locator("#file").set_input_files({
             "name": "fixture.json", "mimeType": "application/json",
             "buffer": json.dumps(fixture).encode("utf-8"),
@@ -771,18 +893,15 @@ class ExtensionBrowserTest(unittest.TestCase):
             self.assertTrue(any(stage in log for log in logs), stage)
         all_logs = "\n".join(logs)
         self.assertNotIn(ACCOUNT, all_logs)
-        self.assertNotIn(ANSWERS["E"], all_logs)
+        self.assertNotIn(ANSWERS["person_id"], all_logs)
         self.assertFalse(any(method == "POST" for method, _ in self.requests))
 
     def test_pending_identity_does_not_block_a_different_row(self):
-        fixture = {
-            "version": 2, "sheet": "Uji", "range": [2, 4],
-            "rows": [
-                {"row": 2, "values": ANSWERS},
-                {"row": 3, "values": {**ANSWERS, "D": "CASE-03"}},
-                {"row": 4, "values": ANSWERS},
-            ],
-        }
+        fixture = prepared([
+            {"row": 2, "values": ROW_VALUES},
+            {"row": 3, "values": {**ROW_VALUES, "case_id": "CASE-03"}},
+            {"row": 4, "values": ROW_VALUES},
+        ], range_=[2, 4])
         pending = {"row": 2, "sheet": "Uji", "status": "pending", "updated": "2026-12-22"}
         pending_key = self.panel.evaluate(
             """async ({fixture, pending}) => {
@@ -911,17 +1030,17 @@ class ExtensionBrowserTest(unittest.TestCase):
         self.panel.get_by_role("button", name="Dry Run").click()
         expect(self.panel.locator("#status")).to_contain_text("Dry Run selesai")
         self.panel.get_by_role("button", name="Test Auto-fill", exact=True).click(timeout=3000)
-        expect(self.panel.locator("#status")).to_contain_text("9/9 field cocok", timeout=12000)
+        expect(self.panel.locator("#status")).to_contain_text("10/10 field cocok", timeout=12000)
         final = self.wait_for_focus(True)
         self.assertTrue(final["panel"])
         self.assertFalse(final["form"])
         results = [
             entry for entry in audit_entries(logs, "field-result")
-            if entry["field"] in ("email Google", "pilihan Tidak")
+            if entry["field"] in ("email Google", "Status")
         ]
         self.assertEqual(
             sorted((entry["field"], entry["attempt"], entry["after"]) for entry in results),
-            [("email Google", 1, "matched"), ("pilihan Tidak", 1, "matched")],
+            sorted([("email Google", 1, "matched"), ("Status", 1, "matched")]),
         )
         self.assertFalse(any(entry["attempt"] in (2, 3) for entry in results))
         self.assertEqual(self.worker.evaluate("() => chrome.storage.local.get(null)"), {})
@@ -955,6 +1074,6 @@ class ExtensionBrowserTest(unittest.TestCase):
         )
         self.assertTrue(any(
             "[gform-submit] before-click" in line and '"emailChecked":true' in line
-            and '"noChecked":true' in line for line in logs
+            and '"optionsChecked":true' in line for line in logs
         ))
         self.assertFalse(any(method == "POST" for method, _ in self.requests))

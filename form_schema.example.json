@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "name": "Contoh template form generik",
+  "collect_email": true,
+  "require_exact_question_count": true,
+  "fields": [
+    {
+      "key": "order_id",
+      "label": "Order ID",
+      "question": "Order ID",
+      "question_aliases": ["Order Number"],
+      "headers": ["Order ID", "Order Number"],
+      "control": "text",
+      "value_type": "identifier",
+      "required": true
+    },
+    {
+      "key": "item_name",
+      "label": "Item name",
+      "question": "Item name",
+      "headers": ["Item name", "Item"],
+      "control": "text",
+      "value_type": "text",
+      "required": true
+    },
+    {
+      "key": "reference_code",
+      "label": "Reference code",
+      "question": "Reference code",
+      "question_aliases": ["Ref code"],
+      "headers": ["Reference code", "Ref code"],
+      "control": "text",
+      "value_type": "identifier",
+      "required": true
+    },
+    {
+      "key": "status_error",
+      "label": "Status",
+      "question": "Is there an input error?",
+      "control": "radio",
+      "value_type": "text",
+      "required": true,
+      "fixed_value": "No"
+    },
+    {
+      "key": "notes_1",
+      "label": "Notes 1",
+      "question": "Error notes 1",
+      "control": "textarea",
+      "value_type": "text",
+      "required": false,
+      "fixed_value": ""
+    },
+    {
+      "key": "confirmation",
+      "label": "Confirmation",
+      "question": "Confirmation",
+      "headers": ["Confirmation"],
+      "control": "checkbox",
+      "value_type": "text",
+      "required": true
+    }
+  ]
+}
